@@ -42,16 +42,20 @@ for path in skill_paths:
         errors.append(f"{path}: missing YAML frontmatter")
         continue
     try:
-        frontmatter = yaml.safe_load(match.group(1)) or {}
+        frontmatter = yaml.safe_load(match.group(1))
     except yaml.YAMLError as exc:
         errors.append(f"{path}: invalid YAML frontmatter: {exc}")
         continue
 
+    if not isinstance(frontmatter, dict):
+        errors.append(f"{path}: YAML frontmatter must be a mapping")
+        continue
+
     if frontmatter.get("name") != name:
         errors.append(f"{path}: name {frontmatter.get('name')!r} does not match directory")
-    description = str(frontmatter.get("description", "")).strip()
-    if not description:
-        errors.append(f"{path}: missing description")
+    description = frontmatter.get("description")
+    if not isinstance(description, str) or not description.strip():
+        errors.append(f"{path}: description must be a nonempty string")
     elif len(description.split()) > MAX_DESCRIPTION_WORDS:
         errors.append(f"{path}: description exceeds {MAX_DESCRIPTION_WORDS} words")
 
@@ -66,11 +70,14 @@ for path in skill_paths:
         errors.append(f"{path.parent}: missing agents/openai.yaml")
     else:
         try:
-            policy_data = yaml.safe_load(policy.read_text(encoding="utf-8")) or {}
+            policy_data = yaml.safe_load(policy.read_text(encoding="utf-8"))
         except yaml.YAMLError as exc:
             errors.append(f"{policy}: invalid YAML: {exc}")
         else:
-            if policy_data.get("policy", {}).get("allow_implicit_invocation") is not False:
+            policy_section = policy_data.get("policy", {}) if isinstance(policy_data, dict) else None
+            if not isinstance(policy_section, dict):
+                errors.append(f"{policy}: YAML document and policy must be mappings")
+            elif policy_section.get("allow_implicit_invocation") is not False:
                 errors.append(f"{policy}: every catalogue skill must be explicit-only")
 
 
@@ -328,7 +335,7 @@ question_skills = {
     "verify-pr-readiness", "test-review", "verify-issue-delivery",
 }
 for name in question_skills:
-    text = texts[name]
+    text = texts.get(name, "")
     if "Q#" not in text:
         errors.append(f"{name}: missing Q# contract")
     if "Please answer:" not in text:
@@ -369,31 +376,31 @@ branch_mutators = {
     "deliver-work-item", "update-pr", "verify-issue-delivery",
 }
 for name in branch_mutators:
-    lower = texts[name].lower()
+    lower = texts.get(name, "").lower()
     if "switch" not in lower or "attached `head`" not in lower:
         errors.append(f"{name}: must switch to and verify the intended branch")
 
 worktree_creators = {"deliver-issue", "deliver-work-item", "update-pr", "verify-issue-delivery"}
 for name in worktree_creators:
-    lower = texts[name].lower()
+    lower = texts.get(name, "").lower()
     for phrase in ("recovery patch", "remove/prune", "delete"):
         if phrase not in lower:
             errors.append(f"{name}: missing worktree safeguard {phrase!r}")
 
 for name in ("execute-reviewed-item", "deliver-work-item"):
-    lower = texts[name].lower()
+    lower = texts.get(name, "").lower()
     if "exactly one" not in lower and "one focused commit" not in lower:
         errors.append(f"{name}: missing one-final-commit invariant")
 
-if "never use `[codex]`" not in texts["create-or-update-pr"].lower():
+if "never use `[codex]`" not in texts.get("create-or-update-pr", "").lower():
     errors.append("create-or-update-pr: missing PR title prefix prohibition")
 
-issue_review = texts["issue-review"]
+issue_review = texts.get("issue-review", "")
 for phrase in ("relationship-bearing", "do not ask anything already answered", "directly answerable", "Never ask the user to “answer P#”"):
     if phrase.lower() not in issue_review.lower():
         errors.append(f"issue-review: missing source/question safeguard {phrase!r}")
 
-deliver = texts["deliver-issue"].lower()
+deliver = texts.get("deliver-issue", "").lower()
 for phrase in (
     "issue_update=ask|auto|never", "already established:",
     "proposed decisions requiring approval:", "please choose:",
@@ -404,7 +411,7 @@ for phrase in (
     if phrase not in deliver:
         errors.append(f"deliver-issue: missing proposal/continuation safeguard {phrase!r}")
 
-issue_fixer = texts["update-issue"].lower()
+issue_fixer = texts.get("update-issue", "").lower()
 for phrase in ("m#", "approve", "revise", "reject", "recheck", "internal hand-off", "rerun `$issue-review` from scratch"):
     if phrase not in issue_fixer:
         errors.append(f"update-issue: missing editable-proposal safeguard {phrase!r}")
@@ -414,14 +421,14 @@ continuation_skills = {
     "adversarial-review-loop", "address-comments", "update-pr",
 }
 for name in continuation_skills:
-    lower = texts[name].lower()
+    lower = texts.get(name, "").lower()
     if name == "deliver-issue":
         if "explicit invocation requests execution, not a status report" not in lower:
             errors.append(f"{name}: missing execution-not-status continuation gate")
     elif "do not stop at orientation or known remaining work" not in lower:
         errors.append(f"{name}: missing compact continuation rule")
 
-if "always run a fresh `$pr-review" not in texts["verify-pr-readiness"].lower():
+if "always run a fresh `$pr-review" not in texts.get("verify-pr-readiness", "").lower():
     errors.append("verify-pr-readiness: must review the exact current head freshly")
 
 for required in (
