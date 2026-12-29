@@ -28,8 +28,7 @@ SKILL_ACTIVITY = {
     "diagnose-bug": "diagnose", "adversarial-review-loop": "fix-review", "update-pr": "fix-review",
     "address-comments": "fix-review", "evaluate-github-comments": "review",
 }
-PHASE_RE = re.compile(r"(?i)\b(issue|pr|pull[- ]request)[/# -]*(\d+)\b")
-BRANCH_RE = re.compile(r"(?i)(?:issue|issues|pr|pull[- ]request|#)[/_-]?(\d+)\b")
+OBJECT_REF_RE = re.compile(r"(?i)(?:(?<![a-z0-9])(issues?|prs?|pull[- ]request)[/# _-]*|#)(\d+)\b")
 
 
 def utc_now() -> str:
@@ -93,12 +92,14 @@ def infer_activity(instruction_path: str | None, explicit: str | None = None) ->
     return None, "unknown"
 
 
-def infer_issue(branch: str | None, text: str | None = None) -> str | None:
+def infer_issue(branch: str | None, text: str | None = None, *, issue_only: bool = False) -> str | None:
     for value in (branch, text):
         if value:
-            match = BRANCH_RE.search(value) or PHASE_RE.search(value)
-            if match:
-                return match.group(1) if match.lastindex else None
+            for match in OBJECT_REF_RE.finditer(value):
+                kind, number = match.groups()
+                if issue_only and kind and not kind.lower().startswith("issue"):
+                    continue
+                return number
     return None
 
 
@@ -186,7 +187,13 @@ def context(args: argparse.Namespace) -> dict[str, Any]:
     inferred_kind = "issue" if "issue-review" in skill_path or "issue-refinement" in skill_path else None
     inferred_kind = inferred_kind or ("pr" if pull_request or "pr-review" in skill_path else None)
     object_kind = args.object_kind or inferred_kind or ("pr" if activity in {"review", "fix-review"} else None)
-    object_id = args.object_id or (str(pull_request["number"]) if pull_request.get("number") is not None else None) or infer_issue(branch, args.text)
+    object_id = args.object_id
+    if not object_id:
+        if object_kind == "issue":
+            # A PR on the current branch is not the issue being reviewed.
+            object_id = infer_issue(branch, args.text, issue_only=True)
+        else:
+            object_id = (str(pull_request["number"]) if pull_request.get("number") is not None else None) or infer_issue(branch, args.text)
     object_kind = object_kind or ("issue" if object_id else None)
     scope = args.scope or infer_scope(activity, branch, object_kind)
     review_source = args.review_source

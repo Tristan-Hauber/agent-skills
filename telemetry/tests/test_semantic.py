@@ -57,6 +57,44 @@ class SemanticTelemetryTests(unittest.TestCase):
         self.assertEqual(value["object_kind"], "issue")
         self.assertEqual(value["object_id"], "713")
 
+    def test_text_reference_returns_numeric_identity(self):
+        for reference, expected in (("issue 713", "713"), ("PR 725", "725"),
+                                    ("pull request 82", "82"), ("#19", "19")):
+            with self.subTest(reference=reference):
+                self.assertEqual(semantic.infer_issue(None, reference), expected)
+
+    def test_issue_context_does_not_borrow_open_pr_identity(self):
+        with tempfile.TemporaryDirectory() as directory:
+            repo = Path(directory)
+            subprocess.run(["git", "init", "-q", "-b", "feature/issue-713", str(repo)], check=True)
+            args = semantic.parser().parse_args([
+                "context", "--cwd", str(repo), "--instruction-path", "/skills/issue-review/SKILL.md",
+            ])
+            with patch.object(semantic, "run_gh", return_value={"number": 725}):
+                value = semantic.context(args)
+            self.assertEqual((value["object_kind"], value["object_id"]), ("issue", "713"))
+            self.assertEqual(value["git"]["github"]["pull_request"]["number"], 725)
+
+    def test_issue_context_with_only_pr_reference_is_unknown(self):
+        args = semantic.parser().parse_args([
+            "context", "--cwd", "/tmp", "--object-kind", "issue", "--branch", "feature/pr-725",
+            "--text", "pull request #725",
+        ])
+        value = semantic.context(args)
+        self.assertEqual(value["object_kind"], "issue")
+        self.assertIsNone(value["object_id"])
+
+    def test_explicit_issue_identity_overrides_branch_and_pr_metadata(self):
+        args = semantic.parser().parse_args([
+            "context", "--instruction-path", "/skills/issue-review/SKILL.md",
+            "--branch", "feature/issue-713", "--object-id", "99",
+        ])
+        with patch.object(semantic, "git_metadata", return_value={
+            "branch": None, "github": {"pull_request": {"number": 725}},
+        }):
+            value = semantic.context(args)
+        self.assertEqual((value["object_kind"], value["object_id"]), ("issue", "99"))
+
     def test_git_metadata_collects_safe_stats(self):
         with tempfile.TemporaryDirectory() as directory:
             repo = Path(directory)
